@@ -30,6 +30,8 @@ local function detect_subtitle_format(filename)
             return "srt"
         elseif ext == "vtt" then
             return "vtt"
+        elseif ext == "srv3" then
+            return "srv3"
         end
     end
     return nil
@@ -61,7 +63,7 @@ local function load_subtitle_and_secondary()
         end
     end
 
-    -- 1.5. 如果存在 SRT 字幕，过滤掉所有 VTT 字幕
+    -- 1.5. 如果存在 SRT 字幕，过滤掉所有 VTT/SRV3 字幕
     local has_srt = false
     for _, sub in ipairs(subs) do
         if sub.format == "srt" then
@@ -74,15 +76,15 @@ local function load_subtitle_and_secondary()
         local filtered_subs = {}
         local filtered_count = 0
         for _, sub in ipairs(subs) do
-            if sub.format ~= "vtt" then
+            if sub.format ~= "vtt" and sub.format ~= "srv3" then
                 table.insert(filtered_subs, sub)
             else
                 filtered_count = filtered_count + 1
-                mp.msg.info(string.format("Filtered out VTT subtitle: track %d (sid %s, lang=%s)", sub.index, sub.id, sub.lang or "unknown"))
+                mp.msg.info(string.format("Filtered out %s subtitle: track %d (sid %s, lang=%s)", sub.format:upper(), sub.index, sub.id, sub.lang or "unknown"))
             end
         end
         if filtered_count > 0 then
-            mp.msg.info(string.format("Filtered %d VTT subtitle(s) because SRT subtitle(s) exist", filtered_count))
+            mp.msg.info(string.format("Filtered %d VTT/SRV3 subtitle(s) because SRT subtitle(s) exist", filtered_count))
         end
         subs = filtered_subs
     end
