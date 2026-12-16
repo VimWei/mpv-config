@@ -50,21 +50,31 @@ Following scripts are completely independent.
 
 * Function: Default context menu of mpv (bundled since mpv 0.4.1).
 
-## chapter-converter.lua
+## chapters.lua
 
 * Function:
-    - Converts chapter format between YouTube and mpv.
-    - YouTube Chapter: "videoname.ext.chapter" (e.g., "00:10 chapter title").
-    - mpv Chapter: "videoname.ext.ffmetadata" (FFmpeg metadata standard).
-* Hotkey customize:
-    - Ctrl+y       script-binding   youtube-to-mpv
-    - Ctrl+Alt+y   script-binding   mpv-to-youtube
+    - Add/edit/remove chapters in mpv, load a sidecar file on startup, and save edits back to it.
+    - Sidecar content is FFmpeg metadata (FFmetadata), written in nanoseconds without `TIMEBASE`.
+* Sidecar lookup order (same directory as the video):
+    1. `<video filename>.ffmeta` (e.g. `lesson.mp4.ffmeta`)
+    2. `<video stem>.ffmeta` (e.g. `lesson.ffmeta`)
+    3. `<video filename>.ffmetadata` (legacy)
+* Saving:
+    - Edits are saved back to the sidecar that was loaded.
+    - With no existing sidecar, the default is `<video stem>.ffmeta` (e.g. `lesson.ffmeta`).
+    - `script-opts/chapters.conf`: `autosave=yes` by default.
+* Hotkey:
+    - Ctrl+n       script-binding   chapters/add_chapter
+    - Alt+n        script-binding   chapters/edit_chapter
+    - Ctrl+.       script-binding   chapters/write_chapters
+    - Ctrl+Alt+,   script-binding   chapters/remove_chapter
+    - Ctrl+Alt+.   script-binding   chapters/bake_chapters
 * Ref:
-    - loading/editing/adding/removing/saving/baking chapters
-    - https://github.com/mar04/chapters_for_mpv
+    - Based on https://github.com/mar04/chapters_for_mpv (local changes: nanosecond timebase, `.ffmeta` sidecar naming)
 
 ## @python/mpvchapter/mpvchapter.py
 
+* Status: legacy; migrated to DachuFlow plugin `video/auto_chapter` (kept for reference).
 * Function:
     - Automatically create video chapters by detecting silent audio segments.
     - Uses FFmpeg for audio processing.
@@ -83,12 +93,22 @@ Following scripts are completely independent.
 
 ## Archive Script
 
+Legacy scripts kept for reference (some were shared in forum links). They are not loaded by mpv; newer implementations live in DachuFlow plugins.
+
+### chapter-converter.lua
+
+* Function: converted chapter format between YouTube (`.chapter`) and mpv FFmetadata (`.ffmetadata`).
+* Hotkey: previously `Ctrl+y` (`youtube-to-mpv`) / `Ctrl+Alt+y` (`mpv-to-youtube`); bindings removed from `input.conf`.
+* Status: migrated to DachuFlow plugin `video/chapter_converter` (now writes `.ffmeta`, still reads legacy `.ffmetadata`).
+* File: `archive/chapter-converter.lua`
+
 ### srt-resegment.lua
 
 * Function:
     - Resegment srt by synchronize plain text with whisper's word-level timestamps JSON
 * Hotkey:
-    - input.conf: Ctrl+r script-binding srt_resegment
+    - input.conf: Ctrl+r script-binding srt_resegment (removed; archived)
+* Status: migrated to DachuFlow plugin `subtitle/srt_resegment` (archived here for reference; `script-opts/srt-resegment.conf` moved to `archive/srt-resegment.conf`)
 * ref:
     - https://github.com/VimWei/WhisperTranscriber
     - https://github.com/VimWei/WhisperXTranscriber
@@ -98,6 +118,7 @@ Following scripts are completely independent.
     - Convert YouTube auto-generated SRT to JSON with word-level timestamps.
     - Calculate word-level timestamps using character length as a basis.
 * Hotkey:
-    - input.conf: Ctrl+e script-binding srt_to_word_level_json
+    - input.conf: Ctrl+e script-binding srt_to_word_level_json (removed; archived)
+* Status: migrated to DachuFlow plugin `subtitle/srt_to_word_timestamps` (archived here for reference)
 * ref:
     - srt-resegment.lua: resegment srt by synchronize plain text with JSON

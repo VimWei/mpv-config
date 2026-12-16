@@ -383,6 +383,58 @@ end
 --      osd - if true, display an osd message
 --      force -- if true write chapters file even if there are no changes
 -- on success returns path of the chapters file, nil on failure
+local function stem_of(filename)
+    local stem = filename:match("^(.*)%.[^%.]+$")
+    if stem == nil or stem == "" then
+        return nil
+    end
+    return stem
+end
+
+local function add_unique(list, seen, path)
+    if path and not seen[path] then
+        seen[path] = true
+        table.insert(list, path)
+    end
+end
+
+-- Sidecar lookup order next to the video:
+--   1. <video filename>.ffmeta            (e.g. lesson.mp4.ffmeta)
+--   2. <video stem>.ffmeta                (e.g. lesson.ffmeta)
+--   3. <video filename>.ffmetadata     (legacy)
+-- Content is always FFmpeg metadata (FFmetadata) for mpv's chapters-file.
+local function local_chapter_candidates(dir, filename)
+    local candidates, seen = {}, {}
+    local stem = stem_of(filename)
+    add_unique(candidates, seen, utils.join_path(dir, filename .. ".ffmeta"))
+    if stem then
+        add_unique(candidates, seen, utils.join_path(dir, stem .. ".ffmeta"))
+    end
+    add_unique(candidates, seen, utils.join_path(dir, filename .. ".ffmetadata"))
+    return candidates
+end
+
+local function global_chapter_candidates()
+    local names = {}
+    local filename = mp.get_property("filename")
+    if options.hash then
+        local hashed = hash()
+        if hashed then
+            table.insert(names, hashed)
+        end
+    end
+    table.insert(names, filename)
+
+    local candidates, seen = {}, {}
+    for _, name in ipairs(names) do
+        add_unique(candidates, seen, utils.join_path(options.chapters_dir, name .. ".ffmeta"))
+        add_unique(candidates, seen, utils.join_path(options.chapters_dir, name .. ".ffmetadata"))
+    end
+    return candidates
+end
+
+local active_chapters_file = nil
+
 local function write_chapters(...)
     local osd, force = ...
     if not force and (mp.get_property_number("chapter-list/count") == 0 or not chapters_modified) then
@@ -414,17 +466,29 @@ local function write_chapters(...)
         chapters_dir = utils.split_path(mp.get_property("path"))
     end
 
-    -- and the name
-    local name = mp.get_property("filename")
-    if options.hash and options.global_chapters then
-        name = hash()
-        if name == nil then
-            msg.warn("hash function failed, fallback to filename")
-            name = mp.get_property("filename")
+    local chapters_file_path
+    if active_chapters_file then
+        -- Preserve the naming convention of the sidecar that was loaded:
+        -- filename.ffmeta / stem.ffmeta / legacy filename.ffmetadata.
+        chapters_file_path = active_chapters_file
+    else
+        local filename = mp.get_property("filename")
+        if options.global_chapters then
+            local name = filename
+            if options.hash then
+                local hashed = hash()
+                if hashed then
+                    name = hashed
+                else
+                    msg.warn("hash function failed, fallback to filename")
+                end
+            end
+            chapters_file_path = utils.join_path(chapters_dir, name .. ".ffmeta")
+        else
+            local stem = stem_of(filename)
+            chapters_file_path = utils.join_path(chapters_dir, (stem or filename) .. ".ffmeta")
         end
     end
-
-    local chapters_file_path = utils.join_path(chapters_dir, name .. ".ffmetadata")
 
     msg.debug("opening for writing:", chapters_file_path)
     local chapters_file = io.open(chapters_file_path, "w")
@@ -449,21 +513,23 @@ end
 
 
 -- priority:
--- 1. chapters file in the same directory as the playing file
--- 2. hashed version of the chapters file in the global directory
--- 3. path based version of the chapters file in the global directory
+-- 1. filename.ffmeta in the same directory as the playing file
+-- 2. stem.ffmeta in the same directory (short name, e.g. lesson.ffmeta)
+-- 3. filename.ffmetadata in the same directory (legacy)
+-- 4. hashed / filename based chapters file in the global directory
 local function load_chapters()
+    active_chapters_file = nil
     local path = mp.get_property("path")
-    local expected_chapters_file = utils.join_path(utils.split_path(path), mp.get_property("filename") .. ".ffmetadata")
+    local dir, filename = utils.split_path(path)
 
-    msg.debug("looking for:", expected_chapters_file)
-
-    local file = utils.file_info(expected_chapters_file)
-
-    if file then
-        msg.debug("found in the local directory, loading..")
-        mp.set_property("file-local-options/chapters-file", expected_chapters_file)
-        return
+    for _, candidate in ipairs(local_chapter_candidates(dir, filename)) do
+        msg.debug("looking for:", candidate)
+        if utils.file_info(candidate) then
+            msg.debug("found in the local directory, loading..")
+            active_chapters_file = candidate
+            mp.set_property("file-local-options/chapters-file", candidate)
+            return
+        end
     end
 
     if not options.global_chapters then
@@ -473,26 +539,14 @@ local function load_chapters()
 
     msg.debug("looking in the global directory")
 
-    if options.hash then
-        local hashed_path = hash()
-        if hashed_path then
-            expected_chapters_file = utils.join_path(options.chapters_dir, hashed_path .. ".ffmetadata")
-        else
-            msg.debug("hash function failed, fallback to path")
-            expected_chapters_file = utils.join_path(options.chapters_dir, mp.get_property("filename") .. ".ffmetadata")
+    for _, candidate in ipairs(global_chapter_candidates()) do
+        msg.debug("looking for:", candidate)
+        if utils.file_info(candidate) then
+            msg.debug("found in the global directory, loading..")
+            active_chapters_file = candidate
+            mp.set_property("file-local-options/chapters-file", candidate)
+            return
         end
-    else
-        expected_chapters_file = utils.join_path(options.chapters_dir, mp.get_property("filename") .. ".ffmetadata")
-    end
-
-    msg.debug("looking for:", expected_chapters_file)
-
-    file = utils.file_info(expected_chapters_file)
-
-    if file then
-        msg.debug("found in the global directory, loading..")
-        mp.set_property("file-local-options/chapters-file", expected_chapters_file)
-        return
     end
 
     msg.debug("chapters file not found")
