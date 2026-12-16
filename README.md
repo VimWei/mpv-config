@@ -63,14 +63,23 @@ Following scripts are completely independent.
     - Edits are saved back to the sidecar that was loaded.
     - With no existing sidecar, the default is `<video stem>.ffmeta` (e.g. `lesson.ffmeta`).
     - `script-opts/chapters.conf`: `autosave=yes` by default.
+    - `autoexportFormats` can additionally export `list.txt`, `txt`, `xml` next to the video
+      (`<video filename>.chapters.<format>`); these exports are not reloadable by mpv.
+    - Manual save writes even without edits; removing all chapters can be saved.
 * Hotkey:
     - Ctrl+n       script-binding   chapters/add_chapter
     - Alt+n        script-binding   chapters/edit_chapter
     - Ctrl+.       script-binding   chapters/write_chapters
     - Ctrl+Alt+,   script-binding   chapters/remove_chapter
     - Ctrl+Alt+.   script-binding   chapters/bake_chapters
+    - Additional bindings (bind in `input.conf` if needed): `write_xml`, `write_txt`,
+      `write_list`, `write_ffmetadata`, `mkvpropedit`, `validate_for_youtube`
+* Synced upstream updates: hook priority 10 (recent mpv compatibility), `manual_save`
+  semantics, bake/stream-copy fixes, mp4 0:00 chapter, `mkvpropedit`, YouTube validation,
+  and export formats. Local-only changes kept: nanosecond FFmetadata timebase and
+  `.ffmeta` sidecar naming.
 * Ref:
-    - Based on https://github.com/mar04/chapters_for_mpv (local changes: nanosecond timebase, `.ffmeta` sidecar naming)
+    - Based on https://github.com/mar04/chapters_for_mpv
 
 ## @python/mpvchapter/mpvchapter.py
 

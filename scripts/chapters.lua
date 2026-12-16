@@ -44,6 +44,7 @@ local options = {
     pause_on_input = false,
     autoload = true,
     autosave = false,
+    autoexportFormats = '',
     -- save all chapter files in a single global directory or next to the playback file
     global_chapters = false,
     chapters_dir = mp.command_native({"expand-path", "~~home/chapters"}),
@@ -158,6 +159,57 @@ local function remove_chapter()
 
     mp.set_property_native("chapter-list", chapter_list)
     chapters_modified = true
+end
+
+
+-- youtube requirements:
+-- 1. first chapter starts at 0:00
+-- 2. at least 3 chapters
+-- 3. minimum chapter length is 10s
+local function validate_for_youtube()
+    local chapter_count = mp.get_property_number("chapter-list/count")
+    local all_chapters = mp.get_property_native("chapter-list")
+    local pass = "OK"
+    local fail = "FAIL"
+
+    local val = "YouTube validation:\n1. Chapter at 00:00:\t"
+    if chapter_count > 0 and math.floor(all_chapters[1].time) == 0 then
+        val = val .. pass .. "\n"
+    else
+        val = val .. fail .. "\n"
+    end
+
+    if chapter_count >= 3 then
+        val = val .. "2. At least 3 chapters:\t" .. pass .. "\n"
+    else
+        val = val .. "2. At least 3 chapters:\t" .. fail .. "\n"
+    end
+
+    val = val .. "3. Minimum chapter length is 10s:\t"
+    if chapter_count > 0 then
+        local chapter_length = true
+        for i, c in ipairs(all_chapters) do
+            local c_start = c.time
+            local c_end
+            if i < chapter_count then
+                c_end = all_chapters[i+1].time
+            else
+                c_end = (mp.get_property_number("duration") or c.time)
+            end
+            local length = math.floor(c_end) - math.floor(c_start)
+            if length < 10 then
+                chapter_length = false
+                val = val .. "\n\t" .. fail .. " chapter: ".. i .. " is " .. length .. "sec"
+            end
+        end
+        if chapter_length then
+            val = val .. pass .. "\n"
+        end
+    else
+        val = val .. fail .. "\n"
+    end
+
+    mp.osd_message(val, 20)
 end
 
 
@@ -288,6 +340,34 @@ local function mkdir(path)
 end
 
 
+local function rm(path)
+    local args = nil
+
+    if detect_os() == "unix" then
+        args = {"rm", path}
+    else
+        path = "\"" .. path .. "\""
+        args = {"powershell", "-NoProfile", "-Command", "rm", path}
+    end
+
+    local process = mp.command_native({
+        name = 'subprocess',
+        playback_only = false,
+        capture_stdout = true,
+        capture_stderr = true,
+        args = args,
+    })
+
+    if process.status == 0 then
+        msg.debug("rm success:", path)
+        return true
+    else
+        msg.error("rm failure:", process.stderr)
+        return false
+    end
+end
+
+
 -- returns md5 hash of the full path of the current media file
 local function hash()
     local path = full_path()
@@ -334,6 +414,73 @@ local function hash()
 end
 
 
+local function seconds_to_hhmmss(sec, precision)
+    local hours = math.floor(sec / 3600)
+    local minutes = math.floor(sec % 3600 / 60)
+    local seconds = sec % 60
+
+    local time = string.format("%02d:%02d:%02d", hours, minutes, seconds)
+
+    if precision then
+        time = time .. string.format(".%0" .. precision .. "d", (sec - math.floor(sec)) * 10 ^ precision)
+    end
+
+    return time
+end
+
+
+local function construct_xml()
+    local chapter_count = mp.get_property_number("chapter-list/count")
+    local all_chapters = mp.get_property_native("chapter-list")
+
+    local xml = [[<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE Chapters SYSTEM "matroskachapters.dtd">]] .. "\n<!-- " .. full_path() .. " -->\n<Chapters>\n\t<EditionEntry>"
+
+    for i, c in ipairs(all_chapters) do
+        local c_title = c.title
+        local c_start = c.time
+        local c_end
+
+        if i < chapter_count then
+            c_end = all_chapters[i+1].time
+        else
+            c_end = (mp.get_property_number("duration") or c.time)
+        end
+
+        msg.debug(i, "c_title", c_title, "c_start:", c_start, "c_end", c_end)
+
+        xml = xml .. "\n" ..
+        "\t\t<ChapterAtom>\n" ..
+        "\t\t\t<ChapterTimeStart>" .. seconds_to_hhmmss(c_start, 3) .. "</ChapterTimeStart>\n" ..
+        "\t\t\t<ChapterTimeEnd>" .. seconds_to_hhmmss(c_end, 3) .. "</ChapterTimeEnd>\n" ..
+        "\t\t\t<ChapterDisplay>\n" ..
+        "\t\t\t\t<ChapterString>" .. c_title .. "</ChapterString>\n" ..
+        "\t\t\t</ChapterDisplay>\n" ..
+        "\t\t</ChapterAtom>"
+    end
+
+    xml = xml .. "\n\t</EditionEntry>\n</Chapters>\n"
+
+    return xml
+end
+
+
+local function construct_txt(timestamp)
+    local all_chapters = mp.get_property_native("chapter-list")
+    local txt = ""
+
+    for i, c in ipairs(all_chapters) do
+        if timestamp then
+            txt = txt .. seconds_to_hhmmss(c.time) .. " " .. c.title .. "\n"
+        else
+            txt = txt .. c.title .. "\n"
+        end
+    end
+
+    return txt
+end
+
+
 --[[
 format that we need
 
@@ -350,11 +497,16 @@ title=Chapter 2
 
 documented here: https://ffmpeg.org/ffmpeg-formats.html#Metadata-1
 ]]
-local function construct_ffmetadata()
+local function construct_ffmetadata(chapter_zero)
     local chapter_count = mp.get_property_number("chapter-list/count")
     local all_chapters = mp.get_property_native("chapter-list")
 
     local ffmetadata = ";FFMETADATA1\n;file=" .. full_path()
+
+    -- add a dummy chapter at 0:00 only if necessary
+    if chapter_zero and all_chapters[1] and all_chapters[1].time ~= 0 then
+        ffmetadata = ffmetadata .. "\n[CHAPTER]\nSTART=0\nEND=" .. all_chapters[1].time * 1000000000 .. "\ntitle=0"
+    end
 
     for i, c in ipairs(all_chapters) do
         local c_title = c.title
@@ -435,16 +587,23 @@ end
 
 local active_chapters_file = nil
 
-local function write_chapters(...)
-    local osd, force = ...
-    if not force and (mp.get_property_number("chapter-list/count") == 0 or not chapters_modified) then
+-- args:
+--      format - string for file extension and content
+--      osd - if true, display an osd message
+--      store - if true store chapters as the mpv sidecar (.ffmeta / active sidecar)
+--      manual_save - if true force a save even without chapter modifications
+--      chapter_zero - if true generate a chapter at 0:00 if one doesn't exists
+-- on success returns path of the chapters file, nil on failure
+local function write(...)
+    local format, osd, store, manual_save, chapter_zero = ...
+    if not chapters_modified and not manual_save then
         msg.debug("nothing to write")
         return
     end
 
     -- figure out the directory
     local chapters_dir
-    if options.global_chapters then
+    if store and options.global_chapters then
         local dir = utils.file_info(options.chapters_dir)
         if dir then
             if dir.is_dir then
@@ -466,14 +625,15 @@ local function write_chapters(...)
         chapters_dir = utils.split_path(mp.get_property("path"))
     end
 
+    -- and the name
+    local filename = mp.get_property("filename")
     local chapters_file_path
-    if active_chapters_file then
-        -- Preserve the naming convention of the sidecar that was loaded:
-        -- filename.ffmeta / stem.ffmeta / legacy filename.ffmetadata.
-        chapters_file_path = active_chapters_file
-    else
-        local filename = mp.get_property("filename")
-        if options.global_chapters then
+    if store then
+        if active_chapters_file then
+            -- Preserve the naming convention of the sidecar that was loaded:
+            -- filename.ffmeta / stem.ffmeta / legacy filename.ffmetadata.
+            chapters_file_path = active_chapters_file
+        elseif options.global_chapters then
             local name = filename
             if options.hash then
                 local hashed = hash()
@@ -488,6 +648,8 @@ local function write_chapters(...)
             local stem = stem_of(filename)
             chapters_file_path = utils.join_path(chapters_dir, (stem or filename) .. ".ffmeta")
         end
+    else -- export name (next to the video)
+        chapters_file_path = utils.join_path(chapters_dir, filename .. ".chapters." .. format)
     end
 
     msg.debug("opening for writing:", chapters_file_path)
@@ -497,7 +659,19 @@ local function write_chapters(...)
         return
     end
 
-    local success, error = chapters_file:write(construct_ffmetadata())
+    local success, error
+    if format == "xml" then
+        success, error = chapters_file:write(construct_xml())
+    elseif format == "txt" then
+        success, error = chapters_file:write(construct_txt(true))
+    elseif format == "list.txt" then
+        success, error = chapters_file:write(construct_txt())
+    elseif format == "ffmetadata" then
+        success, error = chapters_file:write(construct_ffmetadata())
+    elseif format == "ffmetadata.tmp" then
+        success, error = chapters_file:write(construct_ffmetadata(chapter_zero))
+    end
+
     chapters_file:close()
 
     if success then
@@ -554,28 +728,23 @@ end
 
 
 local function bake_chapters()
+    local ext
+    local filename = mp.get_property("filename")
+    local output_name
+
     if mp.get_property_number("chapter-list/count") == 0 then
         msg.verbose("no chapters present")
         return
     end
 
-    local chapters_file_path = write_chapters(false, true)
-    if not chapters_file_path then
-        msg.error("no chapters file")
-        return
-    end
-
-    local filename = mp.get_property("filename")
-    local output_name
-
     -- extract file extension
     local reverse_dot_index = filename:reverse():find(".", 1, true)
     if reverse_dot_index == nil then
-        msg.warning("file has no extension, fallback to .mkv")
+        msg.warn("file has no extension, fallback to .mkv")
         output_name = filename .. ".chapters.mkv"
     else
         local dot_index = #filename + 1 - reverse_dot_index
-        local ext = filename:sub(dot_index + 1)
+        ext = filename:sub(dot_index + 1)
         msg.debug("ext:", ext)
         if ext ~= "mkv" and ext ~= "mp4" and ext ~= "webm" then
             msg.debug("fallback to .mkv")
@@ -584,10 +753,20 @@ local function bake_chapters()
         output_name = filename:sub(1, dot_index) .. "chapters." .. ext
     end
 
+    -- ffmpeg wants a chapter starting at 0:00 when using mp4 container
+    -- see: https://forum.videohelp.com/threads/403564-MP4-File-with-no-Chapter-at-00-00-00-000-Breaks-FFMPEG-Conversion
+    local require_chapter_zero = ext == "mp4"
+
+    local chapters_file_path = write("ffmetadata.tmp", false, false, true, require_chapter_zero)
+    if not chapters_file_path then
+        msg.error("no chapters file")
+        return
+    end
+
     local file_path = mp.get_property("path")
     local output_path = utils.join_path(utils.split_path(file_path), output_name)
 
-    local args = {"ffmpeg", "-y", "-i", file_path, "-i", chapters_file_path, "-map_metadata", "1", "-codec", "copy", output_path}
+    local args = {"ffmpeg", "-y", "-i", file_path, "-i", chapters_file_path, "-map", "0", "-map_chapters", "1", "-codec", "copy", output_path}
 
     msg.debug("args:", utils.to_string(args))
 
@@ -604,6 +783,60 @@ local function bake_chapters()
     else
         msg.error("failed to write file:\n", process.stderr)
     end
+
+    -- remove temporary chapters file
+    rm(chapters_file_path)
+end
+
+
+-- edit mkv file in place
+local function mkvpropedit()
+    local ext
+    local filename = mp.get_property("filename")
+    local file_path = mp.get_property("path")
+
+    if mp.get_property_number("chapter-list/count") == 0 then
+        msg.verbose("no chapters present")
+        return
+    end
+
+    -- check the extension
+    local reverse_dot_index = filename:reverse():find(".", 1, true)
+    if reverse_dot_index == nil then
+        msg.warn("file has no extension, are you sure it's mkv?")
+    else
+        local dot_index = #filename + 1 - reverse_dot_index
+        ext = filename:sub(dot_index + 1)
+        if ext ~= "mkv" then
+            msg.warn("file does not have mkv extension, are you sure it's mkv?")
+        end
+    end
+    local chapters_file_path = write("ffmetadata.tmp", false, false, true, false)
+    if not chapters_file_path then
+        msg.error("no chapters file")
+        return
+    end
+
+    local args = {"mkvpropedit", file_path, "--chapters", chapters_file_path}
+
+    msg.debug("args:", utils.to_string(args))
+
+    local process = mp.command_native({
+        name = 'subprocess',
+        playback_only = false,
+        capture_stdout = true,
+        capture_stderr = true,
+        args = args
+    })
+
+    if process.status == 0 then
+        mp.osd_message("chapters embedded", 3)
+    else
+        msg.error("failed to embed chapters", process.stderr)
+    end
+
+    -- remove temporary chapters file
+    rm(chapters_file_path)
 end
 
 
@@ -611,14 +844,33 @@ end
 
 
 if options.autoload then
-    mp.add_hook("on_load", 50, load_chapters)
+    mp.add_hook("on_load", 10, load_chapters)
 end
 
 if options.autosave then
-    mp.add_hook("on_unload", 50, function () write_chapters(false) end)
+    mp.add_hook("on_unload", 10, function () write("ffmetadata", false, true) end)
 end
 
-mp.add_hook("on_unload", 50, function () input.terminate() end)
+if not (options.autoexportFormats == '') then
+    local formats = {}
+    for format in string.gmatch(options.autoexportFormats, '[^,]+') do
+        if (format == 'list.txt'
+            or format == 'txt'
+            or format == 'xml') then
+                table.insert(formats, format)
+        end
+    end
+
+    if #formats == 0 then
+        msg.warn('autoexportFormats was set, but no valid formats were found')
+    else
+        for _, format in pairs(formats) do
+            mp.add_hook("on_unload", 10, function () write(format, false, false) end)
+        end
+    end
+end
+
+mp.add_hook("on_unload", 10, function () input.terminate() end)
 
 
 -- BINDINGS --------------------------------------------------------------------
@@ -627,5 +879,11 @@ mp.add_hook("on_unload", 50, function () input.terminate() end)
 mp.add_key_binding(nil, "add_chapter", add_chapter)
 mp.add_key_binding(nil, "remove_chapter", remove_chapter)
 mp.add_key_binding(nil, "edit_chapter", edit_chapter)
-mp.add_key_binding(nil, "write_chapters", function () write_chapters(true) end)
+mp.add_key_binding(nil, "write_chapters", function () write("ffmetadata", true, true, true) end)
+mp.add_key_binding(nil, "write_xml", function () write("xml", true, false, true) end)
+mp.add_key_binding(nil, "write_txt", function () write("txt", true, false, true) end)
+mp.add_key_binding(nil, "write_list", function () write("list.txt", true, false, true) end)
+mp.add_key_binding(nil, "write_ffmetadata", function () write("ffmetadata", true, false, true) end)
 mp.add_key_binding(nil, "bake_chapters", bake_chapters)
+mp.add_key_binding(nil, "mkvpropedit", mkvpropedit)
+mp.add_key_binding(nil, "validate_for_youtube", validate_for_youtube)
