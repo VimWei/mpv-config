@@ -46,10 +46,6 @@ Following scripts are completely independent.
 * Function: Cycle through window size/position profiles (autofit-max, autofit-large, autofit-normal, autofit-small, left-2/3, right-2/3).
 * Source: https://github.com/VimWei/mpv-config
 
-## context_menu.lua
-
-* Function: Default context menu of mpv (bundled since mpv 0.4.1).
-
 ## chapters.lua
 
 * Function:
