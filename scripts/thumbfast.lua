@@ -3,6 +3,10 @@
 -- High-performance on-the-fly thumbnailer
 --
 -- Built for easy integration in third-party UIs.
+--
+-- OSC Preview API (mpv 0.42) adaptation sourced from zydezu/mpvconfig:
+-- https://github.com/zydezu/mpvconfig/blob/3e87f91140253b4f441539fc90857c7b6c754bd8/scripts/thumbfast.lua
+-- Upstream project: https://github.com/po5/thumbfast
 
 --[[
     This Source Code Form is subject to the terms of the Mozilla Public
