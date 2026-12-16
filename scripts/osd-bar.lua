@@ -1,49 +1,47 @@
---此lua脚本由软件No1编写并提供支持
---This lua script is written by www.rjno1.com
---只有这么传输命令，在一直显示osd-bar时才能不对其他lua脚本文字的显示和其他操作时osd文字的显示产生干扰和闪烁
-local osd_duration_value = mp.get_property_osd("osd-duration")
-local osd_duration_value_second = osd_duration_value / 1000
-local osd_bar_value = mp.get_property_osd("osd-bar")
-local osd_level_value = mp.get_property_osd("osd-level")
+-- osd-bar.lua
+-- Keeps mpv's native bottom OSD progress bar visible while using the top-bar OSC
+-- for playback controls. This is a read-only progress indicator, not a second
+-- control bar.
 
-function osdbar_show_hide_with_fullscreen(name, param)
-	if param == true then
-			--使用stop()大部分时间会比kill()更快
-			osd_bar_show_forever:stop()
-	else
-			--这一行是为了退出全屏后立刻显示osd-bar，而不是等待osd_duration_value_second秒后才开始一直显示
-			mp.command("osd-bar show-progress")
-			osd_bar_show_forever:resume()
-	end
+local function refresh_interval()
+    local duration_ms = mp.get_property_number("osd-duration", 1000) or 1000
+    return math.max(0.1, duration_ms / 1000 * 0.8)
 end
 
-function file_loaded(event)
-
-	local fullscreen_value = mp.get_property("fullscreen")
-
-	if fullscreen_value == "yes" then
-		--如果启动时直接进入全屏，那么不执行快速显示osd bar的命令
-	else
-		mp.command("osd-bar show-progress")
-	end
-
+local function can_show_bar()
+    if not mp.get_property_bool("osd-bar", true) then
+        return false
+    end
+    if mp.get_property_number("osd-level", 1) < 1 then
+        return false
+    end
+    if not mp.get_property_native("current-tracks/video") then
+        return false
+    end
+    if mp.get_property_native("user-data/touch/gesture-active") == true then
+        return false
+    end
+    return true
 end
 
-if osd_bar_value ~= "no" and osd_level_value >= "1" then
-
-		--这一行是为了运行后就立刻显示osd-bar，而不是等待osd_duration_value_second秒后才开始一直显示
-		--加载文件时
-		mp.register_event("file-loaded", file_loaded)
-
-		--mp.add_periodic_timer需要写在最前面，在没有加载这个前调用osd_bar_show_forever:kill()等命令会让mpv崩溃
-		osd_bar_show_forever = mp.add_periodic_timer( osd_duration_value_second, function()
-					if not mp.get_property_bool("user-data/touch/gesture-active", false) then
-						mp.command("osd-bar show-progress")
-					end
-				--osd_bar_show_forever:resume()
-		end)
-
-		--下面一行是当mpv进入全屏状态时加载function，退出全屏状态时加载function
-		-- mp.observe_property("fullscreen", "bool", osdbar_show_hide_with_fullscreen)
-
+local function refresh()
+    if can_show_bar() then
+        mp.command("osd-bar show-progress")
+    end
 end
+
+local timer = mp.add_periodic_timer(refresh_interval(), refresh)
+
+mp.register_event("file-loaded", refresh)
+
+mp.observe_property("fullscreen", "bool", function(_, value)
+    if value ~= nil then
+        refresh()
+    end
+end)
+
+mp.observe_property("osd-duration", "number", function(_, value)
+    if value then
+        timer.timeout = refresh_interval()
+    end
+end)
